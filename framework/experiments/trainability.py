@@ -19,8 +19,8 @@ We pre-choose target parameter counts (default ``10, 50, 100``) and run:
   approximations) because the simplified gates give zero finite-
   difference gradient at theta=0 by parameterisation symmetry.
 * **HardwareEfficientVQE** at the smallest ``n_layers`` that yields
-  ``>= target_n_params`` parameters.  Defaults to RY-only rotations so
-  the parameter count grows linearly with depth.
+  ``>= target_n_params`` parameters.  Defaults to number-preserving exchange gates on
+  unreduced occupation qubits. Select RY to replay the historical baseline.
 
 With the default ``cs_target_qubits=None``, ADAPT starts from the
 molecular HF determinant. Under contextual reduction the projected
@@ -529,6 +529,8 @@ def _run_he_at_target(
     default leaves it off so the final energy and the first crossing of
     1.6 mHa come from the same uninterrupted trace.
     """
+    if rotation_gates == "exchange" and loaded.cs_reduced:
+        raise ValueError("Exchange requires occupation qubits before contextual reduction")
     if param_match not in ("exact", "round_up"):
         raise ValueError(f"param_match must be 'exact' or 'round_up', got {param_match!r}")
     n_layers, slots = he_layers_for_target_params(
@@ -674,7 +676,7 @@ def run_trainability(
     optimizer: str = "COBYLA",
     max_iterations: int = 500,
     convergence_threshold: float = 1e-10,
-    he_rotation_gates: str = "RY",
+    he_rotation_gates: str = "exchange",
     random_seed: int = 42,
     output_dir: Optional[Path] = None,
     save_plots: bool = True,
@@ -927,7 +929,7 @@ def run_trainability_all_molecules(
     optimizer: str = "COBYLA",
     max_iterations: int = 500,
     convergence_threshold: float = 1e-10,
-    he_rotation_gates: str = "RY",
+    he_rotation_gates: str = "exchange",
     random_seed: int = 42,
     output_root: Optional[Path] = None,
     resume: bool = False,
@@ -1495,8 +1497,8 @@ def _build_argparser() -> argparse.ArgumentParser:
                         "needed, and this ceiling only bites when that share "
                         "would be larger.")
     p.add_argument("--convergence-threshold", type=float, default=1e-10)
-    p.add_argument("--he-rotation-gates", default="RY",
-                   choices=["RY", "RY_RZ", "full"])
+    p.add_argument("--he-rotation-gates", default="exchange",
+                   choices=["exchange", "RY", "RY_RZ", "full"])
     p.add_argument("--he-param-match", default="exact", choices=["exact", "round_up"],
                    help="exact: freeze surplus rotation slots so HE has exactly "
                         "target_n_params parameters; round_up: legacy behaviour "

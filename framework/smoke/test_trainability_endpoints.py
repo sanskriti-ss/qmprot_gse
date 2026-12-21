@@ -14,6 +14,30 @@ from experiments.provenance import load_problem
 
 
 class TrainabilityEndpoints(unittest.TestCase):
+    def test_exchange_preserves_six_electrons_at_exact_targets(self):
+        import numpy as np
+        from algorithms.vqe_hardware_efficient import HardwareEfficientVQE
+        from experiments._common import he_layers_for_target_params, make_backend_config
+        from experiments.endpoint_sector import _state
+
+        molecule = Molecule("gly", "glycine", 12, 1, 0., "", n_electrons=6)
+        ham = QubitHamiltonian.from_dict({"Z" + "I" * 11: 1.}, molecule)
+        wrong = np.array([i.bit_count() != 6 for i in range(4096)])
+        rng = np.random.default_rng(42)
+        for target in (10, 50, 100):
+            layers, _ = he_layers_for_target_params(12, target, "exchange", minimum_layers=1)
+            vqe = HardwareEfficientVQE(ham, n_layers=layers, rotation_gates="exchange",
+                                       max_free_parameters=target, backend_config=make_backend_config(12))
+            vqe.build_ansatz()
+            self.assertEqual(vqe.n_parameters, target)
+            hf = _state(vqe, np.zeros(target), None)
+            self.assertAlmostEqual(abs(hf[0b111111000000]), 1.)
+            angles = rng.uniform(-np.pi, np.pi, target)
+            state = _state(vqe, angles, None)
+            self.assertLess(np.linalg.norm(state[wrong]), 1e-12)
+            self.assertLess(abs(state[0b111111000000]), .99)
+            self.assertAlmostEqual(vqe._energy(angles), float(vqe.cost_fn(angles)), places=10)
+
     def test_reference_screen_replays_the_same_displaced_energies_at_each_target(self):
         problem = load_problem(Path(__file__).parent / "reproductions/layered_vqe/hydrogen.npz")
         for algorithm in ("qubit_adapt_vqe", "adapt_vqe"):

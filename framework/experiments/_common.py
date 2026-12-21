@@ -659,7 +659,7 @@ def parameter_drift_metrics(
 # ──────────────────────────────────────────────────────────────────────────
 
 # Per-qubit per-layer rotation counts as implemented by HardwareEfficientVQE.
-_HE_ROT_PER_QUBIT = {"RY": 1, "RY_RZ": 2, "full": 3}
+_HE_ROT_PER_QUBIT = {"exchange": 1, "RY": 1, "RY_RZ": 2, "full": 3}
 
 
 def he_layers_for_target_params(

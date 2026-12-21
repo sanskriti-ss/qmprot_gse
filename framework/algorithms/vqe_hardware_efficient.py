@@ -45,6 +45,8 @@ class HardwareEfficientVQE(BaseVQE):
             rotation_gates: Type of rotation gates. ``RY`` is the default
                 (one angle per qubit per layer). ``RY_RZ`` is the Kandala
                 et al. (2017) pair. ``full`` is RX, RY, and RZ.
+                ``exchange`` replaces rotations and fixed entanglers with
+                number-conserving two-wire excitations on occupation qubits.
             max_free_parameters: If set, only the first K rotation slots are
                 variational; the remaining rotation gates are omitted (equal
                 to fixing them at 0).  Lets the ansatz hit an exact parameter
@@ -79,7 +81,21 @@ class HardwareEfficientVQE(BaseVQE):
         n_layers = self.n_layers
         
         # Calculate number of parameters based on rotation type
-        if self.rotation_gates == "RY":
+        exchange = self.rotation_gates == "exchange"
+        if exchange:
+            electrons = self.hamiltonian.molecule.n_electrons
+            if not self.prepare_hf or self.hamiltonian.cs_initial_state is not None:
+                raise ValueError("Exchange requires an unreduced Hartree-Fock occupation state")
+            if electrons is None or not 0 < electrons < n_qubits:
+                raise ValueError("Exchange requires occupied and vacant spin orbitals")
+            # Interleave occupied and vacant wires so a partial first sweep
+            # can move electrons throughout a half-filled register.
+            from itertools import zip_longest
+            pairs = zip_longest(range(electrons), range(electrons, n_qubits))
+            ring = [wire for pair in pairs for wire in pair if wire is not None]
+            rotations_per_qubit = 1
+            self.parameter_period = 4 * np.pi
+        elif self.rotation_gates == "RY":
             rotations_per_qubit = 1
         elif self.rotation_gates == "RY_RZ":
             rotations_per_qubit = 2
@@ -125,6 +141,15 @@ class HardwareEfficientVQE(BaseVQE):
             if self.prepare_hf:
                 self._prepare_initial_state()
             
+            if exchange:
+                for slot in range(n_free):
+                    left = slot % n_qubits
+                    right = (left + 1) % n_qubits
+                    qml.SingleExcitation(params[slot], wires=[ring[left], ring[right]])
+                    if left == n_qubits - 1 and slot + 1 < n_free:
+                        insert_noise()
+                return qml.expval(H)
+
             # Initial rotation layer
             for qubit in range(n_qubits):
                 param_idx = rotate(params, qubit, param_idx)
@@ -153,7 +178,8 @@ class HardwareEfficientVQE(BaseVQE):
             
             return qml.expval(H)
         
-        circuit.func.rotation_layout = lambda: self._rotation_layout(self.prepare_hf, self.entangling_gate)
+        if not exchange:
+            circuit.func.rotation_layout = lambda: self._rotation_layout(self.prepare_hf, self.entangling_gate)
         if self.rotation_gates == "RY" and self.device.name == "lightning.qubit" and not self.device.shots:
             from core.ordered_measurement import ordered_measurement
 
@@ -163,9 +189,10 @@ class HardwareEfficientVQE(BaseVQE):
         if (self.backend_config.backend_type == "statevector" and self.backend_config.n_shots == 0
                 and self.device.name in ("default.qubit", "lightning.qubit")):
             self._energy = cached_analytic_energy(self._energy)
+        entangler = "SingleExcitation" if exchange else self.entangling_gate
         logger.info(f"Built HW-efficient ansatz with {self.n_parameters} parameters "
                    f"({n_slots} rotation slots), "
-                   f"{n_layers} layers, {self.entangling_gate} entangling, "
+                   f"{n_layers} layers, {entangler} entangling, "
                    f"prepare_hf={self.prepare_hf}, "
                    f"backend={self.backend_config.label}")
         
