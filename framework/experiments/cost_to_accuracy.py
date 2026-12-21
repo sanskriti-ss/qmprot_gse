@@ -57,7 +57,7 @@ BASE_FIELDS = [
     "best_abs_error_vs_casci", "hf_error_vs_casci", "hf_trivial", "hf_tolerance_ha",
     "evals_to_hf", "reached_hf", "converged_below_threshold",
     "stopped_at_accuracy", "optimizer_success", "stop_reason", "wrong_electron_probability",
-    "attainment_recorded", "init_label", "bounds_only", "notes",
+    "target_electron_probability", "final_minus_hf_ha", "attainment_recorded", "init_label", "bounds_only", "notes",
 ]
 
 
@@ -111,6 +111,8 @@ def make_record(
         "converged_below_threshold": "" if row.converged_below_threshold is None else int(row.converged_below_threshold),
         "optimizer_success": "" if row.optimizer_success is None else int(row.optimizer_success),
         "stop_reason": row.stop_reason,
+        "target_electron_probability": row.endpoint.get("target_electron_probability"),
+        "final_minus_hf_ha": row.final_energy - row.hf_energy if row.hf_energy is not None else None,
         "wrong_electron_probability": row.endpoint.get("wrong_electron_probability"),
         "attainment_recorded": int(bool(row.accepted_evals_to)),
         "stopped_at_accuracy": int(row.stopped_at_accuracy),

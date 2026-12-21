@@ -116,7 +116,7 @@ def _physical_observables(loaded, state):
     electrons = prep.get("active_electrons", loaded.hamiltonian.molecule.n_electrons)
     spin = prep.get("spin", loaded.hamiltonian.molecule.spin)
     meta = loaded.cs_metadata or {}
-    result = dict(expected_electron_count=electrons, electron_count_probabilities=None,
+    result = dict(target_electron_probability=None, expected_electron_count=electrons, electron_count_probabilities=None,
                   wrong_electron_probability=None, mean_electron_count=None, mean_spin_z=None,
                   target_spin_z_probability=None, mean_spin_squared=None)
     n = loaded.n_qubits_active
@@ -156,6 +156,7 @@ def _physical_observables(loaded, state):
     if electrons is not None:
         if not 0 <= electrons <= n:
             raise ValueError("Target active electron count lies outside the parent register")
+        result["target_electron_probability"] = float(weights[electrons])
         result["wrong_electron_probability"] = float(probabilities[population != electrons].sum())
     if n % 2 == 0:
         alpha_bits = sum(1 << (n - 1 - wire) for wire in range(0, n, 2))
