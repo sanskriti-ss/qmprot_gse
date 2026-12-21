@@ -8,10 +8,11 @@ if [[ ${1:-} == figure4 ]]; then
     shift
     exec python "$HERE/../experiments/figure4_sources.py" "$@"
 fi
-if [[ ${1:-} == endpoints ]]; then
+if [[ ${1:-} == endpoints || ${1:-} == reduction ]]; then
+    mode="$1"
     shift
     export PYTHONPATH="$HERE/..${PYTHONPATH:+:$PYTHONPATH}"
-    exec python -m experiments.audit_endpoints "$@"
+    exec python -m "experiments.audit_$mode" "$@"
 fi
 cd "$HERE/.."
 exec python "$HERE/run_campaign.py" "$@"
