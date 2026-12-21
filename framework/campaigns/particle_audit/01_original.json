@@ -1,0 +1,48 @@
+{
+  "module": "experiments.trainability",
+  "args": {
+    "basis": "sto-3g",
+    "cs-target-qubits": 0,
+    "algorithms": [
+      "qubit_adapt_vqe",
+      "hardware_efficient_vqe"
+    ],
+    "param-targets": [
+      10,
+      50,
+      100
+    ],
+    "eval-budget": 2000,
+    "max-iter": 500,
+    "optimizer": "COBYLA",
+    "convergence-threshold": 1e-10,
+    "he-rotation-gates": "RY",
+    "he-param-match": "exact",
+    "he-init-strategy": "small_random",
+    "he-hf-init": true,
+    "he-stop-at-accuracy": false,
+    "seed": 42,
+    "molecules": [
+      "ala",
+      "arg",
+      "asp",
+      "cys",
+      "gln",
+      "glu",
+      "gly",
+      "his",
+      "ile",
+      "leu",
+      "lys",
+      "met",
+      "phe",
+      "pro",
+      "ser",
+      "thr",
+      "trp",
+      "tyr",
+      "val"
+    ],
+    "resume": true
+  }
+}

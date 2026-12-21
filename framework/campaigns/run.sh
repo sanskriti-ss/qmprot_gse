@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Run every experiment JSON in one campaign folder.
 # Usage, from anywhere: framework/campaigns/run.sh <campaign-id> [--dry-run]
+# particle_audit [--dry-run]  Original, exchange, six-qubit fits and validated reports.
+# figure4 ARCHIVE... [--figure-data CSV]  Compare archived target-10 data.
+# endpoints BATCH...  Print saved sector and HF comparisons as CSV.
+# reduction BATCH    Diagonalize saved six-qubit inputs and print errors as CSV.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Search archived results without invoking a solver. Paths are caller-relative.

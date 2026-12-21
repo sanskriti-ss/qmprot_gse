@@ -1,0 +1,39 @@
+{
+  "module": "experiments.barren_plateau",
+  "args": {
+    "molecules": [
+      "ala",
+      "arg",
+      "asp",
+      "cys",
+      "gln",
+      "glu",
+      "gly",
+      "his",
+      "ile",
+      "leu",
+      "lys",
+      "met",
+      "phe",
+      "pro",
+      "ser",
+      "thr",
+      "trp",
+      "tyr",
+      "val"
+    ],
+    "cs-target-qubits": 6,
+    "skip-part-a": true,
+    "opt-layers": 6,
+    "n-trials": 5,
+    "optimizer": "BAYESIAN",
+    "max-iter": 200,
+    "seed": 42,
+    "no-plots": true,
+    "opt-strategies": [
+      "random_uniform",
+      "small_random",
+      "near_identity"
+    ]
+  }
+}
