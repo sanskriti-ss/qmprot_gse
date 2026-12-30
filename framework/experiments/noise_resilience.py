@@ -124,6 +124,8 @@ METRIC_DEFINITIONS: Dict[str, str] = {
     "clean_displacement_l2": "||theta_clean* - theta_init||_2",
     "noisy_displacement_l2": "||theta_noisy* - theta_init||_2",
     "param_drift_cosine": "cos(theta_noisy*, theta_clean*)",
+    "noise_shift_mha": "Noisy minus clean evaluation at the same noisy-fit angles, in mHa",
+    "refit_shift_mha": "Clean evaluation at noisy-fit angles minus clean baseline, in mHa",
     "energy_clean_at_noisy_params": "noiseless E(theta_noisy*)",
     "energy_noisy": "energy returned by the optimiser at theta_noisy* "
                     "(the noisy cost of that parameter vector, not the last trial)",
@@ -136,6 +138,7 @@ RESULT_COLUMNS: Tuple[str, ...] = (
     "param_drift_rms", "param_drift_l2_wrapped",
     "clean_displacement_l2", "noisy_displacement_l2",
     "wrong_electron_probability_noisy", "wrong_electron_probability_clean_at_noisy_params",
+    "noise_shift_mha", "refit_shift_mha",
 )
 
 def noise_strength_label(strength):
@@ -182,11 +185,21 @@ class NoiseRunResult:
     param_drift_cosine: float
     convergence_history: List[float] = field(default_factory=list)
     param_drift_rms: float = 0.0
-    param_drift_l2_wrapped: Optional[float] = 0.0
+    param_drift_l2_wrapped: Optional[float] = None
     wrong_electron_probability_noisy: Optional[float] = None
     wrong_electron_probability_clean_at_noisy_params: Optional[float] = None
     clean_displacement_l2: float = float("nan")
     noisy_displacement_l2: float = float("nan")
+
+    @property
+    def noise_shift_mha(self):
+        """Signed channel effect with the circuit parameters held fixed."""
+        return 1000 * (self.energy_noisy - self.energy_clean_at_noisy_params)
+
+    @property
+    def refit_shift_mha(self):
+        """Signed change from fitting under noise. Both scores use the clean backend."""
+        return 1000 * (self.energy_clean_at_noisy_params - self.energy_clean_baseline)
 
 
 @dataclass
@@ -519,6 +532,7 @@ def _save_outputs(
                 f"{r.param_drift_rms:.10f}", ("" if r.param_drift_l2_wrapped is None else f"{r.param_drift_l2_wrapped:.10f}"),
                 f"{r.clean_displacement_l2:.10f}", f"{r.noisy_displacement_l2:.10f}",
                 r.wrong_electron_probability_noisy, r.wrong_electron_probability_clean_at_noisy_params,
+                r.noise_shift_mha, r.refit_shift_mha,
             ])
 
     # convergence_traces.csv -- long format
@@ -574,23 +588,28 @@ def _save_outputs(
     fig.savefig(out_dir / "energy_vs_noise.png", dpi=150)
     plt.close(fig)
 
+    # A wrapped coordinate distance requires a declared circuit period.
+    # Never combine raw and wrapped values within one curve.
+    wrapped = bool(results) and all(r.param_drift_l2_wrapped is not None for r in results)
+    drift_field = "param_drift_l2_wrapped" if wrapped else "param_drift_l2"
+    drift_label = "Wrapped" if wrapped else "Raw"
     # 2) Parameter drift vs noise strength
     fig, (ax1, ax3, ax2) = plt.subplots(1, 3, figsize=(17, 4.8))
     for model, rs in by_model.items():
         rs_sorted = sorted(rs, key=lambda r: r.noise_strength)
         xs = [r.noise_strength for r in rs_sorted]
-        ax1.plot(xs, [r.param_drift_l2 for r in rs_sorted], marker="o", label=model)
+        ax1.plot(xs, [getattr(r, drift_field) for r in rs_sorted], marker="o", label=model)
         ax3.plot(xs, [r.param_drift_rms for r in rs_sorted], marker="o", label=model)
         ax2.plot(xs, [r.param_drift_cosine for r in rs_sorted], marker="o", label=model)
     ax1.set_xlabel("Noise strength p")
     ax1.set_ylabel(r"$||\theta_{noisy}^* - \theta_{clean}^*||_2$")
-    ax1.set_title("Drift between the two optima (L2)")
+    ax1.set_title(f"{drift_label} L2 drift between fits")
     ax1.grid(True, alpha=0.3)
     ax1.legend(fontsize=8)
 
     ax3.set_xlabel("Noise strength p")
     ax3.set_ylabel(r"$||\Delta\theta||_2 / \sqrt{N_{params}}$  (rad)")
-    ax3.set_title(f"RMS drift per parameter (N={cfg.n_parameters})")
+    ax3.set_title(f"Raw RMS drift per parameter (N={cfg.n_parameters})")
     ax3.grid(True, alpha=0.3)
     ax3.legend(fontsize=8)
 
@@ -735,10 +754,31 @@ def plot_noise_resilience_multi_molecule(
     else:
         df["delta_e_clean_eval"] = float("nan")
 
+    # Legacy CSVs may lack wrapped distances. Raw norms alone cannot
+    # reconstruct a coordinate-wise wrap. Use a single convention per plot.
+    wrapped_column = "param_drift_l2_wrapped"
+    if wrapped_column in df:
+        df[wrapped_column] = pd.to_numeric(df[wrapped_column], errors="coerce")
+    wrapped = wrapped_column in df and df[wrapped_column].notna().all()
+    drift_field = wrapped_column if wrapped else "param_drift_l2"
+    drift_label = "Wrapped" if wrapped else "Raw"
+    df[drift_field] = pd.to_numeric(df[drift_field], errors="coerce")
     mol_order = sorted(df["molecule"].unique())
     p_order = sorted(df["noise_strength"].dropna().unique())
     models = sorted(df["noise_model"].unique())
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Subtract paired energies within each molecule BEFORE taking quantiles.
+    # A difference of medians need not equal the median paired difference.
+    if {"energy_noisy", "energy_clean_at_noisy_params", "energy_clean_baseline"} <= set(df):
+        noisy = pd.to_numeric(df["energy_noisy"], errors="coerce")
+        df["noise_shift_mha"] = 1000 * (noisy - ec)
+        df["refit_shift_mha"] = 1000 * (ec - eb)
+        metrics = [drift_field, "noise_shift_mha", "refit_shift_mha"]
+        groups = df.groupby(["noise_model", "noise_strength"])[metrics]
+        summary = groups.quantile([0.25, 0.5, 0.75]).unstack()
+        summary.columns = [f"{metric}_p{int(q * 100)}" for metric, q in summary.columns]
+        summary.join(groups.count().add_suffix("_count")).to_csv(out_dir / "noise_summary.csv")
 
     def _one_heatmap_panel(
         value_col: str,
@@ -823,6 +863,9 @@ def plot_noise_resilience_multi_molecule(
         "rocket",
         "heatmap_param_drift_l2.png",
     )
+    if wrapped and not df.empty:
+        _one_heatmap_panel(wrapped_column, "Wrapped L2 drift between fits",
+                           "Wrapped L2 (rad)", "rocket", "heatmap_param_drift_l2_wrapped.png")
     if "param_drift_rms" in df.columns and df["param_drift_rms"].notna().any():
         _one_heatmap_panel(
             "param_drift_rms",
@@ -874,16 +917,16 @@ def plot_noise_resilience_multi_molecule(
             if chunk.empty:
                 ax.set_visible(False)
                 continue
-            chunk = chunk.sort_values("param_drift_l2", ascending=True)
+            chunk = chunk.sort_values(drift_field, ascending=True)
             y_pos = np.arange(len(chunk))
-            ax.barh(y_pos, chunk["param_drift_l2"].values, color="steelblue", alpha=0.85)
+            ax.barh(y_pos, chunk[drift_field].values, color="steelblue", alpha=0.85)
             ax.set_yticks(y_pos)
             ax.set_yticklabels(chunk["molecule"].values, fontsize=8)
             ax.set_xlabel(r"$||\Delta\theta||_2$")
             ax.set_title(f"{model}\np ≈ {noise_strength_label(closest_p)}")
             ax.grid(True, axis="x", alpha=0.3)
         fig.suptitle(
-            f"Parameter L2 drift at reference noise (target p={reference_p:g}, "
+            f"{drift_label} parameter L2 drift at reference noise (target p={reference_p:g}, "
             f"using tabulated p={noise_strength_label(closest_p)})",
             fontsize=11,
         )
@@ -896,6 +939,7 @@ def plot_noise_resilience_multi_molecule(
     with open(manifest, "w") as f:
         f.write(
             "Generated multi-molecule noise-resilience figures.\n"
+            f"bar_metric: {drift_field}\n"
             f"source_csv: {combined_csv.resolve()}\n"
             f"molecules: {len(mol_order)}\n"
             f"noise_models: {models}\n"
@@ -918,6 +962,8 @@ def _rows_for_batch_csv(
             "noise_strength": r.noise_strength,
             "n_iterations": r.n_iterations,
             "energy_noisy": r.energy_noisy,
+            "noise_shift_mha": r.noise_shift_mha,
+            "refit_shift_mha": r.refit_shift_mha,
             "energy_clean_at_noisy_params": r.energy_clean_at_noisy_params,
             "energy_clean_baseline": r.energy_clean_baseline,
             "param_drift_l2": r.param_drift_l2,
@@ -994,6 +1040,7 @@ def run_noise_resilience_batch(
         "param_drift_rms", "param_drift_l2_wrapped",
         "clean_displacement_l2", "noisy_displacement_l2",
         "wrong_electron_probability_noisy", "wrong_electron_probability_clean_at_noisy_params",
+        "noise_shift_mha", "refit_shift_mha",
         "n_qubits_final", "n_parameters", "rotation_gates", "prepare_hf",
     ]
     first = True
