@@ -4,7 +4,9 @@ from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
 import unittest
-import warnings
+from unittest.mock import patch
+
+import scipy
 
 from core.hamiltonian_loader import Molecule, QubitHamiltonian
 from experiments import cost_to_accuracy as cta
@@ -38,25 +40,21 @@ class TrainabilityEndpoints(unittest.TestCase):
             self.assertLess(abs(state[0b111111000000]), .99)
             self.assertAlmostEqual(vqe._energy(angles), float(vqe.cost_fn(angles)), places=10)
 
-    def test_reference_screen_replays_the_same_displaced_energies_at_each_target(self):
+    @patch("core.backend_manager._preferred_statevector_device", return_value="default.qubit")
+    def test_reference_screen_replays_the_same_displaced_energies_at_each_target(self, _device):
         problem = load_problem(Path(__file__).parent / "reproductions/layered_vqe/hydrogen.npz")
         for algorithm in ("qubit_adapt_vqe", "adapt_vqe"):
             options = dict(algorithm=algorithm, gradient_threshold=1e-8, qubit_adapt_max_gradient_candidates=None,
                            optimizer="COBYLA", max_iterations=16, convergence_threshold=1e-8,
-                           random_seed=42, eval_budget=64)
+                           random_seed=42, eval_budget=96)
             shared = {}
             first = _run_adapt_at_target(problem, target_n_params=1, reference_probes=shared, **options)
-            with warnings.catch_warnings(record=True) as observed:
-                warnings.simplefilter("always")
-                warm = _run_adapt_at_target(problem, target_n_params=2, reference_probes=shared, **options)
-                cold = _run_adapt_at_target(problem, target_n_params=2, **options)
-            expected = []
-            if algorithm == "qubit_adapt_vqe":
-                self.assertEqual(warm.n_cost_evals, options["eval_budget"])
-                self.assertEqual(warm.stop_reason, "evaluation budget during re-optimization")
-                warning = "COBYLA: Invalid MAXFUN; it should be at least num_vars + 2; it is set to 4"
-                expected = [(UserWarning, warning)] * 2
-            self.assertEqual([(w.category, str(w.message)) for w in observed], expected)
+            warm = _run_adapt_at_target(problem, target_n_params=2, reference_probes=shared, **options)
+            cold = _run_adapt_at_target(problem, target_n_params=2, **options)
+            self.assertLessEqual(warm.n_cost_evals, options["eval_budget"])
+            self.assertEqual(warm.n_screening_evals, cold.n_screening_evals)
+            self.assertLessEqual(warm.n_reused_reference_probes, warm.n_screening_evals)
+            self.assertEqual(warm.stop_reason, cold.stop_reason)
             self.assertEqual(first.n_reused_reference_probes, 0)
             self.assertGreater(warm.n_reused_reference_probes, 0)
             self.assertEqual(warm.n_cost_evals, cold.n_cost_evals)
@@ -64,6 +62,19 @@ class TrainabilityEndpoints(unittest.TestCase):
             self.assertEqual(warm.error_trace, cold.error_trace)
             self.assertEqual(warm.probe_evals_to, cold.probe_evals_to)
             self.assertEqual(warm.accepted_evals_to, cold.accepted_evals_to)
+
+    @unittest.skipUnless(scipy.__version__ == "1.16.3", "Publication COBYLA trajectory")
+    @patch("core.backend_manager._preferred_statevector_device", return_value="default.qubit")
+    def test_publication_cobyla_stop_at_second_operator(self, _device):
+        problem = load_problem(Path(__file__).parent / "reproductions/layered_vqe/hydrogen.npz")
+        # PRIMA raises the minimum inner MAXFUN. The outer limit must still hold.
+        with self.assertWarnsRegex(UserWarning, "COBYLA: Invalid MAXFUN"):
+            row = _run_adapt_at_target(problem, algorithm="qubit_adapt_vqe", target_n_params=2,
+                                       gradient_threshold=1e-8, qubit_adapt_max_gradient_candidates=None,
+                                       optimizer="COBYLA", max_iterations=16, convergence_threshold=1e-8,
+                                       random_seed=42, eval_budget=64)
+        self.assertEqual(row.n_cost_evals, 64)
+        self.assertEqual(row.stop_reason, "evaluation budget during re-optimization")
 
     def test_interrupted_probe_can_reach_a_reference_without_acceptance(self):
         mol = Molecule("pair", "pair", 2, 1, -.02, "", n_electrons=1)

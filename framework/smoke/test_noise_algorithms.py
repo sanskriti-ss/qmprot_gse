@@ -9,7 +9,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 from algorithms import ALGORITHMS
+from experiments.provenance import load_problem, save_problem
 from experiments.noise_resilience import NOISE_ALGORITHMS, run_noise_resilience, run_noise_resilience_batch
 from smoke.batch import FRAMEWORK
 
@@ -33,6 +36,13 @@ class NoiseAlgorithmsTest(unittest.TestCase):
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertNotRegex(completed.stderr, r"\[WARNING\]|\[ERROR\]|Warning:")
             self.assertEqual((out / "inputs/hydrogen.npz").read_bytes(), snapshot.read_bytes())
+            # Check the scientific payload independently of the preserved archive.
+            restored = load_problem(out / "inputs/hydrogen.npz")
+            current = save_problem(restored, Path(tmp) / "current")
+            with np.load(snapshot) as original, np.load(current) as rebuilt:
+                for field in original.files:
+                    np.testing.assert_array_equal(rebuilt[field], original[field], err_msg=field)
+                self.assertTrue(np.isnan(rebuilt["encoded_reference_energy"]))
             invalid = subprocess.run([*base, "--batch-molecules", "hydrogen"], cwd=FRAMEWORK, env=env,
                                      capture_output=True, text=True)
             self.assertEqual(invalid.returncode, 2)

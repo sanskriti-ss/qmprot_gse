@@ -159,6 +159,7 @@ def physical_endpoint(circuit, isometry, state):
     target_spin = circuit.preparation["spin"]
     return dict(state_kind="statevector" if state.ndim == 1 else "density_matrix", expected_electron_count=target_count,
                 electron_count_probabilities={str(i): p for i, p in enumerate(weights)},
+                target_electron_probability=weights[target_count],
                 wrong_electron_probability=1 - weights[target_count], mean_electron_count=population @ number,
                 mean_spin_z=population @ sz, mean_spin_squared=spin_squared,
                 target_spin_z_probability=population[2*sz == target_spin].sum(), rescored_energy=circuit.energy(state),

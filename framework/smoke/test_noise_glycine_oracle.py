@@ -60,6 +60,7 @@ class NoiseGlycineOracle(unittest.TestCase):
                 self.assertLess(abs(endpoint["rescored_energy"] - model.cost_function(theta)), 5e-10)
                 native = summarize_endpoint(self.problem, model, theta)
                 check_endpoint(endpoint, native)
-                for field in ("wrong_electron_probability", "mean_spin_squared", "rescored_energy"):
+                for field in ("target_electron_probability", "wrong_electron_probability",
+                              "mean_spin_squared", "rescored_energy"):
                     with self.assertRaisesRegex(ValueError, field):
                         check_endpoint(endpoint, {**native, field: native[field] + .002})

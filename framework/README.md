@@ -145,6 +145,18 @@ cd framework
 pip install -r requirements.txt
 ```
 
+For publication runs, use Python 3.11 and the pinned campaign environment.
+SciPy 1.16.3 fixes the COBYLA implementation used for the reference results.
+Other versions can stop at different points within the same evaluation budget.
+
+```bash
+# From framework/
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r smoke/requirements.txt
+.venv/bin/python -m unittest smoke.test_trainability_endpoints
+campaigns/run.sh particle_audit --dry-run
+```
+
 ### 2. Run the Framework
 
 ```bash

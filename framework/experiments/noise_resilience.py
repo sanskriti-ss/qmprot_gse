@@ -82,6 +82,7 @@ from __future__ import annotations
 import argparse
 import json
 from functools import partial
+from io import BytesIO
 import logging
 import sys
 from dataclasses import asdict, dataclass, field, replace
@@ -335,7 +336,9 @@ def run_noise_resilience(
             molecule=molecule, basis=basis, cs_target_qubits=cs_target_qubits,
         )
     else:
-        loaded = load_problem(input_snapshot)
+        # Parse and archive the same bytes, including legacy or extra NPZ fields.
+        snapshot_bytes = Path(input_snapshot).read_bytes()
+        loaded = load_problem(BytesIO(snapshot_bytes))
         if (loaded.molecule != molecule or loaded.basis != basis or
                 "cs_target_qubits" not in loaded.preparation or
                 loaded.preparation["cs_target_qubits"] != cs_target_qubits):
@@ -393,7 +396,14 @@ def run_noise_resilience(
         "noise_resilience", molecule, algorithm,
     )
     record_runtime(out_dir)
-    save_problem(loaded, Path(out_dir) / "inputs")
+    inputs = Path(out_dir) / "inputs"
+    if input_snapshot is None:
+        save_problem(loaded, inputs)
+    else:
+        inputs.mkdir(parents=True, exist_ok=True)
+        destination = inputs / f"{loaded.molecule}.npz"
+        if not destination.exists() or not destination.samefile(input_snapshot):
+            destination.write_bytes(snapshot_bytes)
     logger.info("Output dir: %s", out_dir)
 
     # ── 4. Noiseless baseline run ───────────────────────────────────────
