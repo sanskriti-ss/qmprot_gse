@@ -517,9 +517,29 @@ class BaseVQE(ABC):
 
             callback = tqdm_callback
 
+        objective = self.cost_function
+        pending = None
+        if update_history and optimizer_key == "COBYLA":
+            import scipy
+            if np.lib.NumpyVersion(scipy.__version__) < "1.16.0":
+                # Legacy COBYLA announces a proposal *before* evaluating it,
+                # including one past MAXFUN, then reports the returned point.
+                # Only record proposals after a successful charged evaluation.
+                def callback(params):
+                    nonlocal pending
+                    pending = np.array(params, copy=True)
+
+                def objective(params):
+                    nonlocal pending
+                    energy = self.cost_function(params)
+                    if pending is not None and np.array_equal(pending, params):
+                        tqdm_callback(pending)
+                    pending = None
+                    return energy
+
         try:
             result = minimize(
-                self.cost_function,
+                objective,
                 initial_parameters,
                 method=method,
                 callback=callback,
@@ -529,6 +549,8 @@ class BaseVQE(ABC):
                 },
                 tol=self.convergence_threshold,
             )
+            if pending is not None and np.array_equal(pending, result.x):
+                tqdm_callback(pending)
         finally:
             if pbar is not None:
                 pbar.close()

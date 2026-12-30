@@ -6,6 +6,8 @@ from contextlib import redirect_stderr
 from io import StringIO
 import tempfile
 import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
 from pathlib import Path
 
 import numpy as np
@@ -25,6 +27,28 @@ class CostToAccuracy(unittest.TestCase):
         self.solver = build_vqe(hamiltonian, n_layers=1, rotation_gates="RY", prepare_hf=False)
         # With the leading layer at zero the final rotations select |00>, |11>, |01>.
         self.parameters = np.pi * np.array([[0, 0, 0, 0], [0, 0, 1, 1], [0, 0, 0, 1]])
+
+    def test_legacy_cobyla_ignores_unscored_proposal_at_budget(self):
+        initial, unscored, returned = self.parameters
+
+        def legacy_minimize(objective, start, *, callback, **kwargs):
+            objective(start)
+            callback(returned)
+            energy = objective(returned)
+            callback(unscored)  # Lower energy, but no objective call remains.
+            callback(returned)
+            return SimpleNamespace(x=returned, fun=energy, nfev=2, success=False,
+                                   status=2, message="MAXFUN")
+
+        counter = CostEvalCounter(max_evals=2)
+        counter.attach(self.solver)
+        with patch("scipy.__version__", "1.14.1"), patch("scipy.optimize.minimize", legacy_minimize), \
+                redirect_stderr(StringIO()):
+            self.solver.optimize(initial_parameters=initial)
+        counter.detach(self.solver)
+        np.testing.assert_allclose(counter.energies, [3., -1.])
+        np.testing.assert_allclose(self.solver.convergence_history, [-1., -1.])
+        self.assertEqual((counter.callback_evals, self.solver.iteration_count), (2, 2))
 
     def test_below_sector_ground_state_is_only_an_hf_hit(self):
         counter = CostEvalCounter()
