@@ -23,5 +23,10 @@ if [[ ${1:-} == endpoints || ${1:-} == reduction ]]; then
     export PYTHONPATH="$HERE/..${PYTHONPATH:+:$PYTHONPATH}"
     exec python -m "experiments.audit_$mode" "$@"
 fi
+# Compare existing Hamiltonian snapshots to the archived orbital study.
+if [[ ${1:-} == casci-audit ]]; then
+    shift
+    exec python "$HERE/../experiments/casci_audit.py" "$@"
+fi
 cd "$HERE/.."
 exec python "$HERE/run_campaign.py" "$@"

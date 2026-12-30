@@ -157,6 +157,9 @@ def load_small_hamiltonian(
     hf_energy = pipeline["diagnostics"].hf_energy
     preparation = {
         "geometry_file_sha256": hashlib.sha256(h5_path.read_bytes()).hexdigest(),
+        # Both offsets belong to the parent operator, before any CS projection.
+        "inactive_plus_nuclear_ha": pipeline["hamiltonian"].core_energy,
+        "parent_identity_ha": pipeline["hamiltonian"].identity_coefficient_ha,
         "active_electrons": pipeline["active_space"].n_active_electrons,
         "active_orbitals": pipeline["active_space"].n_active_orbitals,
         "spin": pipeline["geometry"].spin,
