@@ -1325,6 +1325,12 @@ def _load_trainability_rows(molecule_out_dir: Path) -> List[TrainabilityRow]:
             row = rows_by_key.get((record["algorithm"], record["target_n_params"]))
             if row is None or row.endpoint:
                 return []
+            # results.csv rounds energies to ten decimals. Reuse the exact
+            # endpoint so derived quantities match the original batch on resume.
+            energy = float(record["reported_energy"])
+            if float(f"{energy:.10f}") != row.final_energy:
+                return []
+            row.final_energy = energy
             row.endpoint = record
             row.accepted_evals_to = record["accepted_evals_to"]
             row.probe_evals_to = record["probe_evals_to"]

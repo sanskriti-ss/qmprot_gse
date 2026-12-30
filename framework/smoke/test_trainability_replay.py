@@ -82,6 +82,9 @@ class TrainabilityReplay(unittest.TestCase):
                 with (directory / "all_molecules_results.csv").open() as stream:
                     for record in csv.DictReader(stream):
                         config = json.loads((directory / record["molecule"] / "run_config.json").read_text())
+                        endpoint, = (directory / record["molecule"] / "endpoints.jsonl").read_text().splitlines()
+                        exact = json.loads(endpoint)["reported_energy"]
+                        self.assertEqual(float(record["final_minus_hf_ha"]), exact - config["hf_energy"])
                         self.assertEqual(float(record["hf_energy"]), config["hf_energy"])
                         self.assertEqual(float(record["casci_energy"]), config["casci_energy"])
             # Exercise the public plotting CLIs against a fresh/resumed native batch CSV.
