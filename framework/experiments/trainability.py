@@ -221,6 +221,9 @@ class TrainabilityRow:
     error_vs_operator_ground: Optional[float] = None
     hf_energy: Optional[float] = None
     casci_energy: Optional[float] = None
+    # Completed pool displacements charged to the shared objective budget.
+    # None denotes an older export without phase accounting.
+    n_screening_evals: Optional[int] = None
 
 
 @dataclass
@@ -389,13 +392,25 @@ def _run_adapt_at_target(
     initial_energy = float(compute_hf_energy_pennylane(loaded.hamiltonian))
     attainment.accept(0, initial_energy, "encoded_reference", [], [])
 
+    screening_evals = 0
+
+    def record_probe(energy):
+        """Count each completed displacement, including a partial final pair.
+
+        Cached first-screen probes still consume logical budget. The callback
+        fires only after a successful call, so rejected requests cost nothing.
+        """
+        nonlocal screening_evals
+        screening_evals += 1
+        attainment.crossings(attainment.probes, counter.count, energy)
+
     def operator_fit(solver, energy):
         attainment.accept(counter.count, energy, "operator_fit", solver.parameters,
                           [int(i) for i in solver.selected_operators])
 
     vqe = AlgorithmCls(
         loaded.hamiltonian,
-        on_pool_probe=lambda energy: attainment.crossings(attainment.probes, counter.count, energy),
+        on_pool_probe=record_probe,
         on_operator_fit=operator_fit,
         max_operators=target_n_params,
         gradient_threshold=gradient_threshold,
@@ -478,6 +493,7 @@ def _run_adapt_at_target(
         n_outer_iters=int(result.n_iterations),
         n_cost_evals=int(counter.count),
         n_reused_reference_probes=reused,
+        n_screening_evals=screening_evals,
         runtime_seconds=runtime,
         final_energy=final_e,
         error_vs_casci=final_e - casci,
@@ -632,6 +648,7 @@ def _run_he_at_target(
 
     row = TrainabilityRow(
         algorithm="hardware_efficient_vqe",
+        n_screening_evals=0,
         target_n_params=target_n_params,
         actual_n_params=int(vqe.n_parameters),
         n_outer_iters=int(vqe.iteration_count),
@@ -1284,6 +1301,7 @@ def _load_trainability_rows(molecule_out_dir: Path) -> List[TrainabilityRow]:
                     notes=str(rec.get("notes", "")),
                     param_match=str(rec.get("param_match", "")),
                     n_callback_evals=int(rec.get("n_callback_evals") or 0),
+                    n_screening_evals=int(rec["n_screening_evals"]) if rec.get("n_screening_evals") else None,
                     n_reused_reference_probes=int(rec.get("n_reused_reference_probes") or 0),
                     eval_budget=int(rec.get("eval_budget") or 0),
                     best_error_vs_casci=float(rec.get("best_error_vs_casci") or "nan"),
