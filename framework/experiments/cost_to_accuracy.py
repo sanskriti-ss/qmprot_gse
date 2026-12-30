@@ -52,6 +52,7 @@ ALGO_STYLE = {
 BASE_FIELDS = [
     "molecule", "algorithm", "target_n_params", "actual_n_params", "param_match",
     "n_outer_iters", "n_cost_evals", "n_callback_evals", "n_reused_reference_probes", "eval_budget",
+    "n_screening_evals", "n_non_screening_evals", "screening_fraction",
     "runtime_seconds", "final_energy", "hf_energy", "casci_energy", "error_vs_casci", "best_error_vs_casci",
     "error_vs_operator_ground", "operator_ground_energy",
     "best_abs_error_vs_casci", "hf_error_vs_casci", "hf_trivial", "hf_tolerance_ha",
@@ -82,6 +83,12 @@ def make_record(
     thresholds: Sequence[float] = ACCURACY_LADDER_HA,
 ) -> Dict[str, object]:
     """Flatten a TrainabilityRow (duck-typed) into a CSV-ready dict."""
+    # Use actual calls, not the configured ceiling. Non-screening calls
+    # include refits and any other charged scores, excluding callbacks.
+    screening = getattr(row, "n_screening_evals", None)
+    total = row.n_cost_evals
+    if screening is not None and not row.n_reused_reference_probes <= screening <= total:
+        raise ValueError("Expected reused probes <= screening calls <= total calls")
     hf_err = row.hf_error_vs_casci
     rec: Dict[str, object] = {
         "molecule": molecule,
@@ -90,7 +97,10 @@ def make_record(
         "actual_n_params": row.actual_n_params,
         "param_match": row.param_match,
         "n_outer_iters": row.n_outer_iters,
-        "n_cost_evals": row.n_cost_evals,
+        "n_cost_evals": total,
+        "n_screening_evals": screening,
+        "n_non_screening_evals": total - screening if screening is not None else None,
+        "screening_fraction": screening / total if screening is not None and total else None,
         "n_callback_evals": row.n_callback_evals,
         "n_reused_reference_probes": row.n_reused_reference_probes,
         "eval_budget": row.eval_budget,
@@ -576,6 +586,9 @@ def analyze_existing(
                         ("stopped_early" if actual < target else "rounded_up")),
                     "n_outer_iters": rec.get("n_outer_iters", ""),
                     "n_cost_evals": spent,
+                    "n_screening_evals": rec.get("n_screening_evals", ""),
+                    "n_non_screening_evals": rec.get("n_non_screening_evals", ""),
+                    "screening_fraction": rec.get("screening_fraction", ""),
                     "n_callback_evals": rec.get("n_callback_evals", ""),
                     "n_reused_reference_probes": rec.get("n_reused_reference_probes", ""),
                     "eval_budget": rec.get("eval_budget", ""),

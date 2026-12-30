@@ -111,11 +111,27 @@ class InitializationFigures(unittest.TestCase):
             figures = {p.stem for p in directory.glob("*.png")}
             self.assertEqual(figures, {"heatmap_param_drift_l2", "heatmap_param_drift_rms",
                                        "heatmap_param_drift_cosine", "heatmap_energy_gap_clean_noisy",
-                                       "bars_reference_strength"})
+                                       "bars_reference_strength", "heatmap_param_drift_l2_wrapped"})
             for path in directory.glob("*.png"):
                 with Image.open(path) as plot:
                     plot.verify()
             table = directory / "batch_all_results.csv"
+            # With one molecule each median must equal its paired observation.
+            def cell(row):
+                return row["noise_model"], float(row["noise_strength"])
+
+            observed = {cell(r): r for r in rows(table) if r["noise_model"].lower() != "none"}
+            summary = rows(directory / "noise_summary.csv")
+            self.assertEqual({cell(r) for r in summary}, set(observed))
+            for stats in summary:
+                fit = observed[cell(stats)]
+                clean = float(fit["energy_clean_at_noisy_params"])
+                self.assertAlmostEqual(float(stats["noise_shift_mha_p50"]),
+                                       1000 * (float(fit["energy_noisy"]) - clean))
+                self.assertAlmostEqual(float(stats["refit_shift_mha_p50"]),
+                                       1000 * (clean - float(fit["energy_clean_baseline"])))
+                self.assertAlmostEqual(float(stats["param_drift_l2_wrapped_p50"]),
+                                       float(fit["param_drift_l2_wrapped"]))
             text = table.read_text().splitlines()
             table.write_text("\n".join(text + [text[-1]]) + "\n")
             with self.assertRaisesRegex(ValueError, "Duplicate noise figure cell"):

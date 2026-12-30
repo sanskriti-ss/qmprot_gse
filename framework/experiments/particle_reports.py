@@ -78,6 +78,7 @@ def main():
     with TemporaryDirectory(dir=output) as directory:
         stage = Path(directory)
         write_table(stage / "endpoints.csv", endpoints)
+        write_table(stage / "hf_summary.csv", list(audit_endpoints.summarize_hf(endpoints)))
         write_table(stage / "reduction.csv", reductions)
         (stage / "figure4_candidate.json").write_text(json.dumps(describe(files, None), indent=2) + "\n")
         for path in stage.iterdir():

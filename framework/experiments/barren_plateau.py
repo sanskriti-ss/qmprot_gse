@@ -89,7 +89,8 @@ _FW_DIR = Path(__file__).resolve().parent.parent
 if str(_FW_DIR) not in sys.path:
     sys.path.insert(0, str(_FW_DIR))
 
-from core.base_vqe import incumbent_history, is_bayesian_optimizer  # noqa: E402
+from core.base_vqe import (INCUMBENT_CONVERGENCE_WINDOW, incumbent_converged,
+                           incumbent_history, is_bayesian_optimizer)  # noqa: E402
 from core.backend_manager import SUPPORTED_NOISE_MODELS
 from experiments.provenance import record_runtime, save_problem
 from experiments.endpoint_sector import summarize_endpoint
@@ -660,6 +661,26 @@ def _mean_std_trace(traces: List[List[float]]) -> Tuple[np.ndarray, np.ndarray]:
 # Output: CSV / JSON / plots
 # ──────────────────────────────────────────────────────────────────────────
 
+def trace_metrics(history, threshold_ha):
+    """Summarize recorded energies in Ha, independently of the returned fit.
+
+    Bayesian traces contain acquisitions. Other optimizers may record only
+    callbacks or gradient steps. All indices refer to the zero-based CSV trace.
+    A stalled incumbent says nothing about distance to the CASCI reference.
+    """
+    if not history:
+        return (0, None, None, None, None, 0, None, None)
+    if not np.all(np.isfinite(history)):
+        raise ValueError("Non-finite energy in optimization trace")
+    best = incumbent_history(history)
+    # Count intervals, so a ten-step comparison needs eleven recorded values.
+    lookback = min(INCUMBENT_CONVERGENCE_WINDOW, len(best) - 1)
+    gain_ha = best[-1 - lookback] - best[-1] if lookback else None
+    stalled = incumbent_converged(history, threshold_ha) if lookback else None
+    return (len(history), history[-1], best[-1], best.index(best[-1]),
+            best[0] - best[-1], lookback, gain_ha, stalled)
+
+
 def _save_outputs(
     cfg: BarrenPlateauConfig,
     grad_rows: List[GradientVarianceRow],
@@ -713,12 +734,17 @@ def _save_outputs(
             w.writerow([
                 "strategy", "trial", "n_layers", "n_parameters",
                 "initial_energy", "final_energy", "n_iterations", "wrong_electron_probability",
+                "trace_samples", "last_sample_ha", "best_sample_ha", "first_best_index",
+                "total_improvement_ha", "lookback_intervals", "recent_improvement_ha",
+                "incumbent_stalled", "stall_threshold_ha",
             ])
             for r in opt_rows:
                 w.writerow([
                     r.strategy, r.trial, r.n_layers, r.n_parameters,
                     f"{r.initial_energy:.10f}", f"{r.final_energy:.10f}",
                     r.n_iterations, r.endpoint.get("wrong_electron_probability"),
+                    *trace_metrics(r.convergence_history, cfg.convergence_threshold),
+                    cfg.convergence_threshold,
                 ])
 
         trials = [dict(strategy=r.strategy, trial=r.trial, seed=cfg.random_seed + cfg.trial_seed_stride * r.trial,
@@ -729,10 +755,11 @@ def _save_outputs(
         # Long-format convergence traces, in case downstream analysis wants them
         with open(out_dir / "convergence_traces.csv", "w", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["strategy", "trial", "iteration", "energy"])
+            w.writerow(["strategy", "trial", "iteration", "energy", "best_so_far_ha"])
             for r in opt_rows:
-                for it, e in enumerate(r.convergence_history):
-                    w.writerow([r.strategy, r.trial, it, f"{e:.10f}"])
+                best = incumbent_history(r.convergence_history)
+                for index, energy in enumerate(r.convergence_history):
+                    w.writerow([r.strategy, r.trial, index, f"{energy:.10f}", f"{best[index]:.10f}"])
 
     if not save_plots:
         return
@@ -814,7 +841,7 @@ def _save_outputs(
                 )
             ax.fill_between(xs, mean - std, mean + std,
                             alpha=0.15, color=line.get_color())
-        ax.set_xlabel("Optimizer iteration")
+        ax.set_xlabel("Acquisition index" if bayesian else "Recorded step index")
         ax.set_ylabel("Variational fit energy (Ha)" if cfg.algorithm == "cb_vqe" else "Energy (Ha)")
         ax.set_title(
             f"Convergence | {cfg.molecule} | {cfg.algorithm} | "
