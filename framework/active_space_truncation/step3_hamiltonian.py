@@ -22,7 +22,8 @@ class PipelineHamiltonian:
     n_qubits: int = 0
     n_terms: int = 0
     terms: Dict[str, complex] = field(default_factory=dict)
-    core_energy: float = 0.0          # frozen core + nuclear repulsion (identity term)
+    core_energy: float = 0.0  # PySCF inactive electrons plus nuclear repulsion, Ha
+    identity_coefficient_ha: float = 0.0  # All-I Pauli coefficient after mapping
 
     def summary(self) -> str:
         lines = [
@@ -31,6 +32,7 @@ class PipelineHamiltonian:
             "=" * 60,
             f"Number of qubits:  {self.n_qubits}",
             f"Number of terms:   {self.n_terms}",
+            f"Pauli identity:    {self.identity_coefficient_ha:.10f} Ha",
             f"Core energy:       {self.core_energy:.10f} Ha  (frozen core + nuclear repulsion)",
         ]
         if self.n_terms <= 20:
@@ -131,16 +133,16 @@ def build_qubit_hamiltonian(
         pauli_str = _term_to_pauli_string(term, n_qubits)
         terms[pauli_str] = complex(coeff)
 
-    # Extract core energy: the identity term coefficient contains
-    # nuclear repulsion + frozen core electron energy.
+    # Mapping active number operators also contributes to the identity.
+    # The PySCF offset is already in the operator: never add it a second time.
     identity_key = "I" * n_qubits
-    core_energy = terms.get(identity_key, 0.0).real
+    result.identity_coefficient_ha = terms.get(identity_key, 0.0).real
 
     result.openfermion_qubit_op = qubit_op
     result.n_qubits = n_qubits
     result.n_terms = len(terms)
     result.terms = terms
-    result.core_energy = core_energy
+    result.core_energy = float(e_core)
 
     # Build framework-compatible QubitHamiltonian
     coefficients = np.array([c.real for c in terms.values()])
@@ -161,7 +163,7 @@ def build_qubit_hamiltonian(
         spin=geometry.spin,
         basis=diagnostics.mol.basis if diagnostics.mol else "cc-pvdz",
         molecular_formula=geometry.formula,
-        core_energy=core_energy,
+        core_energy=result.core_energy,
     )
 
     qh = QubitHamiltonian(
