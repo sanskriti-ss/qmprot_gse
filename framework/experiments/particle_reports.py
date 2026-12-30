@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from experiments import audit_endpoints, audit_reduction, initialization_statistics
+from experiments import audit_endpoints, audit_reduction, casci_audit, initialization_statistics
 from experiments.provenance import load_problem
 from experiments.figure4_sources import describe
 
@@ -80,6 +80,13 @@ def main():
         write_table(stage / "endpoints.csv", endpoints)
         write_table(stage / "hf_summary.csv", list(audit_endpoints.summarize_hf(endpoints)))
         write_table(stage / "reduction.csv", reductions)
+        # Audit only the expected inputs for this campaign. Historical files
+        # elsewhere in the results tree must not be counted as extra fits.
+        snapshots = [root / study / molecule / "inputs" / (molecule + ".npz")
+                     for study in ("01_original", "02_exchange", "03_six_qubit")
+                     for molecule in molecules]
+        references = casci_audit.audit_files(snapshots)
+        (stage / "casci_audit.json").write_text(json.dumps(references, indent=2, allow_nan=False) + "\n")
         statistics = initialization_statistics.analyze(reductions, spec)
         (stage / "initialization_statistics.json").write_text(
             json.dumps(statistics, indent=2, allow_nan=False) + "\n")

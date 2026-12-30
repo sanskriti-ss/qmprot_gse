@@ -1,32 +1,53 @@
 #!/usr/bin/env bash
-# Run every experiment JSON in one campaign folder.
-# Usage, from anywhere: framework/campaigns/run.sh <campaign-id> [--dry-run]
-# particle_audit [--dry-run]  Original, exchange, six-qubit fits and validated reports.
-# figure4 ARCHIVE... [--figure-data CSV]  Compare archived target-10 data.
-# endpoints BATCH...  Print saved sector and HF comparisons as CSV.
-# reduction BATCH    Diagonalize saved six-qubit inputs and print errors as CSV.
+# Run from any directory. Analysis inputs are relative to the caller.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# Search archived results without invoking a solver. Paths are caller-relative.
-# Analyze a completed 19-molecule report without starting the campaign.
-if [[ ${1:-} == initialization-stats ]]; then
-    shift
-    exec python "$HERE/../experiments/initialization_statistics.py" "$@"
+FRAMEWORK="$(cd "$HERE/.." && pwd)"
+
+# Use the project's pinned packages when installed. Resolve explicit overrides
+# before changing directories so a relative interpreter path also works.
+if [[ -n ${QMPROT_PYTHON:-} ]]; then
+    interpreter="$(command -v "$QMPROT_PYTHON")" || {
+        echo "Cannot find QMPROT_PYTHON: $QMPROT_PYTHON" >&2
+        exit 1
+    }
+    [[ $interpreter == /* ]] || interpreter="$PWD/$interpreter"
+elif [[ -x "$FRAMEWORK/.venv/bin/python" ]]; then
+    interpreter="$FRAMEWORK/.venv/bin/python"
+elif command -v python >/dev/null; then
+    interpreter=python
+else
+    interpreter=python3
 fi
-if [[ ${1:-} == figure4 ]]; then
-    shift
-    exec python "$HERE/../experiments/figure4_sources.py" "$@"
-fi
-if [[ ${1:-} == endpoints || ${1:-} == reduction ]]; then
-    mode="$1"
-    shift
-    export PYTHONPATH="$HERE/..${PYTHONPATH:+:$PYTHONPATH}"
-    exec python -m "experiments.audit_$mode" "$@"
-fi
-# Compare existing Hamiltonian snapshots to the archived orbital study.
-if [[ ${1:-} == casci-audit ]]; then
-    shift
-    exec python "$HERE/../experiments/casci_audit.py" "$@"
-fi
-cd "$HERE/.."
-exec python "$HERE/run_campaign.py" "$@"
+
+case "${1:-}" in
+    -h|--help|"")
+        cat <<'HELP'
+Usage: campaigns/run.sh CAMPAIGN [--dry-run]
+  particle_audit                 Run the four stages, including both audit reports
+  particle_audit --dry-run       Print commands without running experiments
+
+Saved results commands (write to stdout):
+  figure4 ARCHIVE... [--figure-data CSV]
+  endpoints BATCH... [--summary]
+  reduction BATCH
+  initialization-stats REDUCTION.csv
+  casci-audit BATCH_OR_NPZ...
+
+Install packages from framework/smoke/requirements.txt in framework/.venv.
+Set QMPROT_PYTHON to select another interpreter.
+HELP
+        exit 0 ;;
+    figure4) module=figure4_sources ;;
+    endpoints) module=audit_endpoints ;;
+    reduction) module=audit_reduction ;;
+    initialization-stats) module=initialization_statistics ;;
+    casci-audit) module=casci_audit ;;
+    *)
+        cd "$FRAMEWORK"
+        exec "$interpreter" "$HERE/run_campaign.py" "$@" ;;
+esac
+
+shift
+export PYTHONPATH="$FRAMEWORK${PYTHONPATH:+:$PYTHONPATH}"
+exec "$interpreter" -m "experiments.$module" "$@"

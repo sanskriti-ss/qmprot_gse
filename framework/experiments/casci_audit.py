@@ -79,12 +79,22 @@ def compare(saved, archived):
                 saved_minus_archived_hf_ha=hf_delta, comparisons=comparisons)
 
 
+def audit_files(snapshots):
+    """Use the same catalog and comparison rules in standalone and campaign reports."""
+    raw = CATALOG.read_bytes()
+    roster = {row["molecule"]: row for row in json.loads(raw)["complete_roster"]}
+    records = []
+    for path in sorted(snapshots):
+        saved = read_config(path) if path.suffix == ".json" else read_snapshot(path)
+        records.append(compare(saved, roster.get(saved["molecule"])))
+    return dict(catalog_sha256=hashlib.sha256(raw).hexdigest(),
+                tolerance_ha=TOLERANCE_HA, snapshots=records)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", type=Path, nargs="+")
     args = parser.parse_args()
-    raw = CATALOG.read_bytes()
-    roster = {row["molecule"]: row for row in json.loads(raw)["complete_roster"]}
     snapshots = set()
     for source in args.inputs:
         path = source.resolve(strict=True)
@@ -103,12 +113,7 @@ def main():
             if not paths:
                 parser.error(f"No saved snapshots or reference configurations in {path}")
             snapshots.update(paths)
-    records = []
-    for path in sorted(snapshots):
-        saved = read_config(path) if path.suffix == ".json" else read_snapshot(path)
-        records.append(compare(saved, roster.get(saved["molecule"])))
-    print(json.dumps(dict(catalog_sha256=hashlib.sha256(raw).hexdigest(),
-                          tolerance_ha=TOLERANCE_HA, snapshots=records), indent=2, allow_nan=False))
+    print(json.dumps(audit_files(snapshots), indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":
