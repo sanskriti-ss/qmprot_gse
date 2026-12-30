@@ -1,11 +1,46 @@
 """Report saved trainability endpoints to stdout without optimizing circuits."""
 import argparse
 import csv
+from collections import Counter, defaultdict
 import hashlib
 import json
 import math
 from pathlib import Path
 import sys
+
+
+# Energy differences are in Hartree. This matches the benchmark's HF
+# tolerance. The leakage cutoff is a separate, dimensionless probability.
+HF_TOLERANCE_HA = 1e-8
+LEAKAGE_TOLERANCE = 1e-8
+
+
+def hf_outcome(delta_ha):
+    """Classify final minus molecular HF, allowing for floating-point noise."""
+    if not math.isfinite(delta_ha):
+        raise ValueError("Expected finite final and HF energies")
+    if abs(delta_ha) <= HF_TOLERANCE_HA:
+        return "tie"
+    return "improved" if delta_ha < 0 else "worse"
+
+
+def summarize_hf(records):
+    """Count fits separately by batch, circuit, requested size and sector quality."""
+    groups = defaultdict(Counter)
+    for fit in records:
+        # Never pool a leaked state with a fit in the target electron sector.
+        probability = fit["target_electron_probability"]
+        sector = "unknown"
+        if probability is not None:
+            sector = "leaked" if probability < 1 - LEAKAGE_TOLERANCE else "in_sector"
+        batch = str(Path(fit["source"]).parent)
+        key = batch, fit["algorithm"], fit["he_gates"], fit["target_n_params"], sector
+        groups[key][fit["hf_outcome"]] += 1
+    for (batch, algorithm, gates, target, sector), counts in groups.items():
+        yield dict(batch=batch, algorithm=algorithm, he_gates=gates, target_n_params=target,
+                   sector=sector, improved=counts["improved"], tied=counts["tie"],
+                   worse=counts["worse"], n_fits=sum(counts.values()),
+                   hf_tolerance_ha=HF_TOLERANCE_HA, leakage_tolerance=LEAKAGE_TOLERANCE)
 
 
 def recover_probability(folder, record, energy):
@@ -58,10 +93,13 @@ def rows(folder):
                     probability = recover_probability(folder, record, energy)
             if probability is not None and not 0 <= probability <= 1 + 1e-12:
                 raise ValueError(f"Invalid target probability in {folder}")
+            delta_ha = energy - hf
+            outcome = hf_outcome(delta_ha)
             yield dict(source=str(folder), molecule=row["molecule"], algorithm=key[0],
                        he_gates=config.get("he_rotation_gates") if key[0] == "hardware_efficient_vqe" else "",
                        target_n_params=key[1], final_energy=energy, hf_energy=hf,
-                       final_minus_hf_ha=energy-hf, improved_over_hf=energy < hf - 1e-8,
+                       final_minus_hf_ha=delta_ha, improved_over_hf=outcome == "improved",
+                       hf_outcome=outcome,
                        target_electron_probability=probability,
                        sector_status="unavailable" if probability is None else "measured")
 
@@ -69,22 +107,29 @@ def rows(folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("roots", nargs="+", type=Path)
+    parser.add_argument("--summary", action="store_true", help="Count HF outcomes by batch and sector")
     args = parser.parse_args()
-    writer = None
+    records = []
+    seen = set()
     for root in args.roots:
         for path in sorted(root.rglob("results.csv")):
+            # Overlapping archive roots may enumerate the same result twice.
+            if path.resolve() in seen:
+                continue
+            seen.add(path.resolve())
             if not (path.parent / "run_config.json").exists():
                 continue
             with path.open(newline="") as stream:
                 if "target_n_params" not in next(csv.reader(stream), []):
                     continue
-            for row in rows(path.parent):
-                if writer is None:
-                    writer = csv.DictWriter(sys.stdout, fieldnames=list(row))
-                    writer.writeheader()
-                writer.writerow(row)
-    if writer is None:
+            records.extend(rows(path.parent))
+    if not records:
         parser.error("No trainability endpoints found")
+    if args.summary:
+        records = list(summarize_hf(records))
+    writer = csv.DictWriter(sys.stdout, fieldnames=list(records[0]))
+    writer.writeheader()
+    writer.writerows(records)
 
 
 if __name__ == "__main__":
