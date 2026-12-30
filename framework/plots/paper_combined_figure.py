@@ -149,7 +149,14 @@ def plot_noise_heatmaps(axes):
     df = pd.read_csv(NOISE_DIR / "batch_all_results.csv")
     df = df[df["noise_model"].str.lower() != "none"].copy()
     df["noise_strength"] = pd.to_numeric(df["noise_strength"], errors="coerce")
-    df["param_drift_l2"] = pd.to_numeric(df["param_drift_l2"], errors="coerce")
+    # Use a single distance convention across every channel and molecule.
+    # Older exports and nonperiodic circuits may only supply raw distances.
+    wrapped = "param_drift_l2_wrapped"
+    if wrapped in df:
+        df[wrapped] = pd.to_numeric(df[wrapped], errors="coerce")
+    use_wrapped = wrapped in df and df[wrapped].notna().all()
+    metric = wrapped if use_wrapped else "param_drift_l2"
+    df[metric] = pd.to_numeric(df[metric], errors="coerce")
 
     models = ["amplitude_damping", "depolarizing", "phaseflip"]
     strengths = sorted(df["noise_strength"].dropna().unique())
@@ -160,14 +167,14 @@ def plot_noise_heatmaps(axes):
     for model in models:
         sub = df[(df["noise_model"] == model) & (df["noise_strength"] > 0)]
         if len(sub):
-            vmax = max(vmax, sub["param_drift_l2"].max())
+            vmax = max(vmax, sub[metric].max())
     vmax = vmax * 1.02
 
     for i, (model, ax) in enumerate(zip(models, axes)):
         sub = df[df["noise_model"] == model]
         pivot = sub.pivot_table(
             index="molecule", columns="noise_strength",
-            values="param_drift_l2", aggfunc="mean",
+            values=metric, aggfunc="mean",
         )
         pivot = pivot.reindex(index=mol_order, columns=strengths)
 
@@ -196,7 +203,7 @@ def plot_noise_heatmaps(axes):
             ax.set_xlabel("Noise strength  $p$")
 
     cbar = plt.colorbar(im, ax=axes, shrink=0.82, pad=0.02,
-                        label=r"$\|\Delta\theta\|_2$")
+                        label="Wrapped L2 drift (rad)" if use_wrapped else "Raw L2 drift")
     cbar.ax.tick_params(labelsize=7)
 
     _panel_label(axes[0], "b")
