@@ -8,6 +8,11 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Search archived results without invoking a solver. Paths are caller-relative.
+# Analyze a completed 19-molecule report without starting the campaign.
+if [[ ${1:-} == initialization-stats ]]; then
+    shift
+    exec python "$HERE/../experiments/initialization_statistics.py" "$@"
+fi
 if [[ ${1:-} == figure4 ]]; then
     shift
     exec python "$HERE/../experiments/figure4_sources.py" "$@"

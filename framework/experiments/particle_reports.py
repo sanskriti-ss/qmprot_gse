@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from experiments import audit_endpoints, audit_reduction
+from experiments import audit_endpoints, audit_reduction, initialization_statistics
 from experiments.provenance import load_problem
 from experiments.figure4_sources import describe
 
@@ -80,6 +80,9 @@ def main():
         write_table(stage / "endpoints.csv", endpoints)
         write_table(stage / "hf_summary.csv", list(audit_endpoints.summarize_hf(endpoints)))
         write_table(stage / "reduction.csv", reductions)
+        statistics = initialization_statistics.analyze(reductions, spec)
+        (stage / "initialization_statistics.json").write_text(
+            json.dumps(statistics, indent=2, allow_nan=False) + "\n")
         (stage / "figure4_candidate.json").write_text(json.dumps(describe(files, None), indent=2) + "\n")
         for path in stage.iterdir():
             path.replace(output / path.name)
