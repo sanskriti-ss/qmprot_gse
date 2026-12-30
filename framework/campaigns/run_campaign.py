@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -98,6 +99,27 @@ def output_flag(spec: dict) -> str:
     return "--output-dir"
 
 
+def audit_geometries(files: list[Path]) -> Path:
+    """Check every study before starting the first fit, including on --dry-run."""
+    # The same ser, trp and tyr IDs in datasets2 refer to fragments. The pinned
+    # cohort excludes hydrogen (a control) and ASN (70 electrons and spin 1).
+    pinned = Path(__file__).resolve().parents[1] / "smoke" / "geometries"
+    cohort = {entry.name for entry in pinned.iterdir() if entry.is_dir() and entry.name != "hydrogen"}
+    if len(cohort) != 19:
+        raise SystemExit(f"Expected 19 pinned amino acids in {pinned}")
+    for molecule in cohort:
+        if not (pinned / molecule / f"{molecule}.h5").is_file():
+            raise SystemExit(f"Missing pinned geometry for {molecule}")
+    for path in files:
+        spec = json.loads(path.read_text())
+        if spec["module"] == "experiments.particle_reports":
+            continue
+        requested = spec["args"].get("molecules", [])
+        if len(requested) != len(cohort) or set(requested) != cohort:
+            raise SystemExit(f"{path.name} must list each pinned amino acid exactly once")
+    return pinned
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("campaign", help="Folder name under framework/campaigns/")
@@ -110,6 +132,11 @@ def main() -> None:
     folder = campaign_dir(args.campaign)
     framework = Path(__file__).resolve().parents[1]
     files = experiment_files(folder)
+    # Scope the override to audit subprocesses. Other campaigns inherit the shell.
+    environment = os.environ.copy()
+    if folder.resolve() == (framework / "campaigns" / "particle_audit").resolve():
+        environment["QMPROT_GEOMETRIES"] = str(audit_geometries(files))
+        print("Pinned QMPROT_GEOMETRIES =", environment["QMPROT_GEOMETRIES"])
     started = datetime.now(timezone.utc).isoformat()
     commands = []
     returncode = 0
@@ -128,7 +155,7 @@ def main() -> None:
         if args.dry_run:
             continue
         results.mkdir(parents=True, exist_ok=True)
-        completed = subprocess.run(argv, cwd=framework)
+        completed = subprocess.run(argv, cwd=framework, env=environment)
         returncode = completed.returncode
         commands[-1]["returncode"] = returncode
         if returncode:
@@ -146,6 +173,7 @@ def main() -> None:
     manifest.setdefault("runs", [])
     manifest["runs"].append({
         "started": started,
+        "geometry_directory": environment.get("QMPROT_GEOMETRIES"),
         "status": "failed" if returncode else "completed",
         **git_state(framework),
         "experiments": commands,
